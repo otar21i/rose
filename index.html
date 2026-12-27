@@ -20,10 +20,10 @@
     canvas { display: block; }
     #title {
       position: fixed;
-      bottom: 32px;
+      bottom: 42px;
       color: rgba(255, 165, 195, 0.88);
       font-family: 'Courier New', monospace;
-      font-size: 20px;
+      font-size: 22px;
       letter-spacing: 6px;
       text-transform: lowercase;
       text-shadow: 0 0 12px rgba(255, 95, 145, 0.65);
@@ -60,7 +60,9 @@
     canvas.height = ROWS * CELL_H;
 
     function fitCanvas() {
-      const scale = Math.min(window.innerWidth / canvas.width, window.innerHeight / canvas.height) * 0.98;
+      const isMobile = window.innerWidth < window.innerHeight;
+      const fill = isMobile ? 1.32 : 1.0;
+      const scale = Math.min(window.innerWidth / canvas.width, window.innerHeight / canvas.height) * fill;
       canvas.style.width = `${Math.floor(canvas.width * scale)}px`;
       canvas.style.height = `${Math.floor(canvas.height * scale)}px`;
     }
@@ -100,10 +102,10 @@
         const ry = y * cosX - rz * sinX;
         const fz = y * sinX + rz * cosX;
 
-        const dist = 6.2 - fz;
-        const proj = 48 / dist;
+        const dist = 5.4 - fz;
+        const proj = 58 / dist;
         const sx = Math.floor(COLS / 2 + rx * proj * 1.18);
-        const sy = Math.floor(ROWS / 2 - ry * proj * 0.86 - 4);
+        const sy = Math.floor(ROWS / 2 - ry * proj * 0.86 - 5);
 
         if (sx < 0 || sx >= COLS || sy < 0 || sy >= ROWS) return;
         const idx = sy * COLS + sx;
