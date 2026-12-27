@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Rose</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: radial-gradient(circle at 50% 40%, #1a0710 0%, #050507 65%);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: monospace;
+    }
+    canvas { display: block; }
+    #hint {
+      position: fixed;
+      bottom: 20px;
+      color: rgba(255, 165, 195, 0.35);
+      font-size: 12px;
+      letter-spacing: 2px;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="hint">нажми, чтобы повторить</div>
+
+  <script>
+    if (window.Telegram && window.Telegram.WebApp) {
+      const tg = window.Telegram.WebApp;
+      tg.ready();
+      tg.expand();
+      if (tg.setHeaderColor) tg.setHeaderColor('#050507');
+      if (tg.setBackgroundColor) tg.setBackgroundColor('#050507');
+    }
+
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+
+    const COLS = 180;
+    const ROWS = 105;
+    const CELL_W = 5;
+    const CELL_H = 7;
+
+    canvas.width = COLS * CELL_W;
+    canvas.height = ROWS * CELL_H;
+
+    function fitCanvas() {
+      const scale = Math.min(window.innerWidth / canvas.width, window.innerHeight / canvas.height) * 0.98;
+      canvas.style.width = `${Math.floor(canvas.width * scale)}px`;
+      canvas.style.height = `${Math.floor(canvas.height * scale)}px`;
+    }
+    window.addEventListener('resize', fitCanvas);
+    fitCanvas();
+
+    const CHARS = " .:-=+*#%@".split('');
+    let startTime = performance.now();
+    let particles = [];
+    let dissolved = false;
+
+    function resetAnimation() {
+      startTime = performance.now();
+      particles = [];
+      dissolved = false;
+    }
+    window.addEventListener('click', () => { if (dissolved) resetAnimation(); });
+
+    function buildRoseFrame(tSec) {
+      const zbuf = new Float32Array(COLS * ROWS).fill(-1e9);
+      const grid = new Array(COLS * ROWS).fill(null);
+
+      // Плавное раскрытие
+      const bloom = Math.min(1, Math.max(0, tSec / 4.2));
+      const easeBloom = 1 - Math.pow(1 - bloom, 3);
+
+      const rotY = tSec * 0.4;
+      const cosY = Math.cos(rotY);
+      const sinY = Math.sin(rotY);
+      const tiltX = -0.68; // вид немного сверху, чтобы был виден центр бутона
+      const cosX = Math.cos(tiltX);
+      const sinX = Math.sin(tiltX);
+
+      function plot(x, y, z, bright, hue, sat, isEdge = false, isLeaf = false) {
+        const rx = x * cosY - z * sinY;
+        const rz = x * sinY + z * cosY;
+        const ry = y * cosX - rz * sinX;
+        const fz = y * sinX + rz * cosX;
+
+        const dist = 6.2 - fz;
+        const proj = 48 / dist;
+        const sx = Math.floor(COLS / 2 + rx * proj * 1.18);
+        const sy = Math.floor(ROWS / 2 - ry * proj * 0.86 - 4);
+
+        if (sx < 0 || sx >= COLS || sy < 0 || sy >= ROWS) return;
+        const idx = sy * COLS + sx;
+        if (fz <= zbuf[idx]) return;
+        zbuf[idx] = fz;
+
+        const b = Math.max(0.05, Math.min(1, bright));
+        const charIdx = Math.min(CHARS.length - 1, Math.max(1, Math.floor(b * (CHARS.length - 1))));
+        const light = isLeaf
+          ? 18 + b * 40
+          : (isEdge ? 68 + b * 24 : 14 + b * 50);
+
+        grid[idx] = {
+          ch: isEdge ? '@' : CHARS[charIdx],
+          color: `hsl(${hue}, ${sat}%, ${light}%)`,
+          glow: isEdge && !isLeaf
+        };
+      }
+
+      // Классическая 3D-математика розы (30 чётких лепестков по спирали)
+      const totalPetals = 26;
+      const GOLDEN = 2.399963;
+
+      for (let i = 0; i < totalPetals; i++) {
+        const pT = i / (totalPetals - 1); // 0 = центр, 1 = край
+        const baseAng = i * GOLDEN;
+
+        // Чем дальше от центра, тем сильнее раскрыт и шире лепесток
+        const spread = 0.16 + Math.pow(pT, 0.9) * (0.48 + 0.68 * easeBloom);
+        const petalH = 0.62 + pT * 0.72;
+        const baseR = 0.06 + Math.pow(pT, 1.05) * 0.88;
+        const widthFactor = 0.68 + pT * 0.52;
+
+        for (let u = 0; u <= 1; u += 0.032) {
+          // Сужение к основанию, округлый верх
+          const wProfile = Math.sin(Math.pow(u, 0.65) * Math.PI * 0.92);
+          // Характерный отворот верхнего края лепестка наружу
+          const curl = Math.pow(Math.max(0, u - 0.55) / 0.45, 2) * (0.28 + 0.45 * easeBloom) * (0.4 + 0.6 * pT);
+
+          for (let v = -1; v <= 1; v += 0.06) {
+            const vAbs = Math.abs(v);
+            // Вогнутая ложка лепестка
+            const cup = (1 - v * v) * 0.16 * (1 - u * 0.3);
+
+            const r = baseR + u * petalH * Math.sin(spread + curl) - cup * 0.35;
+            const ang = baseAng + (v * wProfile * widthFactor) / (0.6 + r * 1.15);
+
+            const x = r * Math.cos(ang);
+            const z = r * Math.sin(ang);
+            // Центр чуть приподнят, внешние края опускаются
+            const y = 0.45 + u * petalH * Math.cos(spread + curl * 0.65)
+              - Math.pow(u, 2.5) * 0.22 * pT
+              - vAbs * vAbs * 0.09 * u;
+
+            // Контраст: тёмная глубина у основания, яркий край сверху и по бокам
+            const isTopEdge = u > 0.93;
+            const isSideEdge = vAbs > 0.92 && u > 0.25;
+            const isEdge = isTopEdge || isSideEdge;
+
+            const depthShade = 0.15 + u * 0.68 + (1 - vAbs) * 0.12;
+            const layerContrast = 0.55 + pT * 0.45;
+            const bright = depthShade * layerContrast;
+
+            const hue = 342 + pT * 14 - (1 - u) * 8;
+            const sat = 90 + u * 8;
+
+            plot(x, y, z, bright, hue, sat, isEdge, false);
+          }
+        }
+      }
+
+      // 5 чашелистиков под бутоном
+      for (let s = 0; s < 5; s++) {
+        const ang = (s / 5) * Math.PI * 2 + 0.4;
+        for (let u = 0; u <= 1; u += 0.045) {
+          const w = (1 - u) * 0.28;
+          for (let v = -1; v <= 1; v += 0.18) {
+            const r = 0.18 + u * 0.95;
+            const a = ang + v * w;
+            const x = r * Math.cos(a);
+            const z = r * Math.sin(a);
+            const y = 0.28 - Math.pow(u, 1.35) * 0.55;
+            plot(x, y, z, 0.35 + u * 0.5, 130, 58, false, true);
+          }
+        }
+      }
+
+      // Стебель
+      for (let t = 0; t <= 1; t += 0.015) {
+        const y = 0.28 - t * 2.4;
+        const sx = Math.sin(t * 2.5) * 0.14;
+        const sz = Math.cos(t * 1.4) * 0.06;
+        for (let a = 0; a < Math.PI * 2; a += 0.55) {
+          const r = 0.065;
+          plot(sx + Math.cos(a) * r, y, sz + Math.sin(a) * r, 0.3 + Math.cos(a) * 0.35, 128, 55, false, true);
+        }
+      }
+
+      // Два листа
+      const leaves = [
+        { y0: -0.75, ang: 0.4 },
+        { y0: -1.35, ang: -2.5 }
+      ];
+      for (const leaf of leaves) {
+        for (let u = 0; u <= 1; u += 0.035) {
+          const lw = Math.sin(u * Math.PI) * 0.36;
+          for (let v = -1; v <= 1; v += 0.1) {
+            const dist = u * 1.1;
+            const x = dist * Math.cos(leaf.ang) - v * lw * Math.sin(leaf.ang);
+            const z = dist * Math.sin(leaf.ang) + v * lw * Math.cos(leaf.ang);
+            const y = leaf.y0 + Math.sin(u * 2.2) * 0.15 - u * 0.2 + (1 - v * v) * 0.05;
+            const vein = Math.abs(v) < 0.12 ? 0.25 : 0;
+            plot(x, y, z, 0.3 + u * 0.45 + vein, 128 + u * 8, 56, false, true);
+          }
+        }
+      }
+
+      return grid;
+    }
+
+    function loop(now) {
+      const tSec = (now - startTime) / 1000;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.font = 'bold 7px monospace';
+      ctx.textBaseline = 'top';
+
+      if (tSec < 11) {
+        const grid = buildRoseFrame(tSec);
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            const cell = grid[r * COLS + c];
+            if (!cell) continue;
+            ctx.fillStyle = cell.color;
+            ctx.shadowBlur = cell.glow ? 5 : 0;
+            ctx.shadowColor = cell.glow ? cell.color : 'transparent';
+            ctx.fillText(cell.ch, c * CELL_W, r * CELL_H);
+          }
+        }
+        ctx.shadowBlur = 0;
+      } else {
+        if (!dissolved) {
+          dissolved = true;
+          const grid = buildRoseFrame(11);
+          for (let r = 0; r < ROWS; r++) {
+            for (let c = 0; c < COLS; c++) {
+              const cell = grid[r * COLS + c];
+              if (!cell || Math.random() > 0.55) continue; // прореживаем, чтобы не лагало
+              const dx = c - COLS / 2;
+              const dy = r - ROWS / 2;
+              particles.push({
+                x: c * CELL_W,
+                y: r * CELL_H,
+                vx: dx * (0.02 + Math.random() * 0.05) + (Math.random() - 0.5) * 1.4,
+                vy: dy * (0.02 + Math.random() * 0.05) - Math.random() * 1.1,
+                ch: cell.ch,
+                color: cell.color,
+                alpha: 1,
+                decay: 0.007 + Math.random() * 0.012
+              });
+            }
+          }
+        }
+
+        let alive = 0;
+        for (const p of particles) {
+          if (p.alpha <= 0) continue;
+          alive++;
+          p.x += p.vx;
+          p.y += p.vy;
+          p.alpha -= p.decay;
+
+          ctx.globalAlpha = Math.max(0, p.alpha);
+          ctx.fillStyle = p.color;
+          ctx.fillText(p.ch, p.x, p.y);
+        }
+        ctx.globalAlpha = 1;
+        if (alive === 0) resetAnimation();
+      }
+
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
